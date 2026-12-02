@@ -26,7 +26,9 @@ process.on("uncaughtException", (err) => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function waitForTunnelReady(url, timeoutMs = 25000) {
+async function waitForTunnelReady(url, timeoutMs = 30000) {
+  // Routerning DNS keshi NXDOMAIN saqlab qolmasligi uchun avval qisqa kutamiz
+  await sleep(8000);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -37,7 +39,7 @@ async function waitForTunnelReady(url, timeoutMs = 25000) {
     } catch {
       // DNS yoki tunnel ulanishi hali tarqalmoqda
     }
-    await sleep(1500);
+    await sleep(2000);
   }
   return false;
 }
