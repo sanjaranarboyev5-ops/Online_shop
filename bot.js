@@ -26,6 +26,22 @@ process.on("uncaughtException", (err) => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+async function waitForTunnelReady(url, timeoutMs = 25000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const resp = await fetch(`${url}/health`);
+      if (resp.ok) {
+        return true;
+      }
+    } catch {
+      // DNS yoki tunnel ulanishi hali tarqalmoqda
+    }
+    await sleep(1500);
+  }
+  return false;
+}
+
 async function startAutoTunnel(port) {
   if (!fs.existsSync(bin)) {
     logInfo("Cloudflare tunnel dasturi yuklanmoqda...");
@@ -121,6 +137,10 @@ async function main() {
       activeTunnel = tunnel;
       config.webappUrl = url;
       logInfo(`Avtomatik HTTPS tunnel ochildi: ${url}`);
+      const ready = await waitForTunnelReady(url);
+      if (!ready) {
+        console.warn("[WARN] Tunnel DNS hali tayyor bo'lmadi, lekin ulanish davom etmoqda.");
+      }
     } catch (err) {
       console.warn(
         "[WARN] Avtomatik HTTPS tunnel ochib bo'lmadi:",
