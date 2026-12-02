@@ -127,6 +127,13 @@ export class Database {
     );
   }
 
+  getAllRealTelegramIds() {
+    return this.conn
+      .prepare("SELECT telegram_id FROM users WHERE telegram_id != 999000999")
+      .all()
+      .map((r) => Number(r.telegram_id));
+  }
+
   // -------------------- CATEGORIES --------------------
 
   getCategories() {

@@ -155,14 +155,22 @@ async function main() {
   registerAllHandlers(bot, db, config);
 
   if (config.webappUrl && config.webappUrl.startsWith("https://")) {
+    const menuButton = {
+      type: "web_app",
+      text: "Do'kon",
+      web_app: { url: config.webappUrl },
+    };
     try {
-      await bot.api.setChatMenuButton({
-        menu_button: {
-          type: "web_app",
-          text: "Do'kon",
-          web_app: { url: config.webappUrl },
-        },
-      });
+      await bot.api.setChatMenuButton({ menu_button: menuButton });
+      const userIds = new Set([
+        ...db.getAllRealTelegramIds(),
+        ...config.adminIds,
+      ]);
+      for (const chatId of userIds) {
+        await bot.api
+          .setChatMenuButton({ chat_id: chatId, menu_button: menuButton })
+          .catch(() => {});
+      }
       logInfo(`Telegram "Do'kon" menyu tugmasi ulandi: ${config.webappUrl}`);
     } catch (err) {
       console.warn("[WARN] Menu tugmasini sozlashda xato:", err?.message || err);
