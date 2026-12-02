@@ -29,13 +29,19 @@ export function loadConfig() {
 
   const adminIds = parseAdminIds(process.env.ADMIN_ID || "");
   const port = Number(process.env.PORT || 3000);
+  const autoExternalUrl =
+    process.env.WEBAPP_URL ||
+    process.env.RENDER_EXTERNAL_URL ||
+    (process.env.KOYEB_PUBLIC_DOMAIN
+      ? `https://${process.env.KOYEB_PUBLIC_DOMAIN}`
+      : "");
 
   return {
     botToken,
     adminIds,
     dbPath: (process.env.DB_PATH || "shop.db").trim() || "shop.db",
     port: Number.isInteger(port) && port > 0 ? port : 3000,
-    webappUrl: (process.env.WEBAPP_URL || "").trim().replace(/\/+$/, ""),
+    webappUrl: autoExternalUrl.trim().replace(/\/+$/, ""),
     shopName: (process.env.SHOP_NAME || "Online Do'kon").trim(),
     shopPhone: (process.env.SHOP_PHONE || "+998 90 123 45 67").trim(),
     shopAddress: (process.env.SHOP_ADDRESS || "Toshkent sh.").trim(),

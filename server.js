@@ -262,6 +262,11 @@ export function startWebServer({ bot, db, config }) {
       const pathname = url.pathname;
       const method = req.method || "GET";
 
+      if (method === "GET" && pathname === "/health") {
+        sendJson(res, 200, { status: "ok", uptime: Math.floor(process.uptime()) });
+        return;
+      }
+
       // Photo route (no auth needed for img tags)
       const photoMatch = pathname.match(/^\/api\/photo\/(\d+)$/);
       if (method === "GET" && photoMatch) {
@@ -511,7 +516,7 @@ export function startWebServer({ bot, db, config }) {
         reject(err);
       }
     });
-    server.listen(config.port, () => {
+    server.listen(config.port, "0.0.0.0", () => {
       console.log(
         `${new Date().toISOString()} | INFO  | Sayt / Mini App server ishga tushdi: http://localhost:${config.port}`
       );

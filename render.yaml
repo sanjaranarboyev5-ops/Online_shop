@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: online-shop-telegram-bot
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: BOT_TOKEN
+        sync: false
+      - key: ADMIN_ID
+        sync: false
+      - key: DB_PATH
+        value: shop.db
+      - key: SHOP_NAME
+        value: Online Do'kon
+      - key: SHOP_PHONE
+        value: +998 90 123 45 67
+      - key: SHOP_ADDRESS
+        value: Toshkent sh., Chilonzor tumani
+      - key: SHOP_WORK_HOURS
+        value: 09:00 - 21:00 (Har kuni)
+      - key: SHOP_TELEGRAM
+        value: "@online_shop_admin"

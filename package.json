@@ -4,6 +4,9 @@
   "description": "Telegram orqali ishlaydigan online do'kon boti (grammY + Node.js SQLite)",
   "type": "module",
   "main": "bot.js",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "start": "node bot.js"
   },
