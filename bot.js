@@ -11,6 +11,20 @@ function logInfo(message) {
   console.log(`${new Date().toISOString()} | INFO  | ${message}`);
 }
 
+function logError(message, err) {
+  console.error(`${new Date().toISOString()} | ERROR | ${message}`, err);
+}
+
+process.on("unhandledRejection", (reason) => {
+  logError("Ushlanmagan Promise xatosi (unhandledRejection):", reason);
+});
+
+process.on("uncaughtException", (err) => {
+  logError("Ushlanmagan xato (uncaughtException):", err);
+});
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function startAutoTunnel(port) {
   if (!fs.existsSync(bin)) {
     logInfo("Cloudflare tunnel dasturi yuklanmoqda...");
@@ -87,9 +101,7 @@ async function main() {
         "[WARN] Avtomatik HTTPS tunnel ochib bo'lmadi:",
         err?.message || err
       );
-      logInfo(
-        `Saytni brauzerda ko'rish: http://localhost:${config.port}`
-      );
+      logInfo(`Saytni brauzerda ko'rish: http://localhost:${config.port}`);
     }
   }
 
@@ -110,7 +122,10 @@ async function main() {
     }
   }
 
+  let isShuttingDown = false;
   const shutdown = async (signal) => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
     logInfo(`${signal} qabul qilindi. Bot to'xtatilmoqda...`);
     await bot.stop();
     if (activeTunnel) {
@@ -124,13 +139,29 @@ async function main() {
   process.once("SIGINT", () => shutdown("SIGINT"));
   process.once("SIGTERM", () => shutdown("SIGTERM"));
 
-  logInfo("Bot ishga tushmoqda...");
-  await bot.api.deleteWebhook({ drop_pending_updates: true });
-  await bot.start({
-    onStart: (botInfo) => {
-      logInfo(`Bot muvaffaqiyatli ishga tushdi: @${botInfo.username}`);
-    },
-  });
+  while (!isShuttingDown) {
+    try {
+      logInfo("Bot polling rejimida ishga tushmoqda...");
+      await bot.api.deleteWebhook({ drop_pending_updates: true });
+      await bot.start({
+        onStart: (botInfo) => {
+          logInfo(`Bot muvaffaqiyatli ishga tushdi: @${botInfo.username}`);
+        },
+      });
+    } catch (err) {
+      if (isShuttingDown) break;
+      const errMsg = String(err?.description || err?.message || err);
+      if (errMsg.includes("409")) {
+        logError(
+          "Polling xatosi (409 Conflict): Bot bir vaqtda boshqa joyda ham ishlayapti! Boshqa nusxani to'xtating.",
+          err
+        );
+      } else {
+        logError("Polling xatoligi yuz berdi. 5 soniyadan so'ng qayta uriniladi:", err);
+      }
+      await sleep(5000);
+    }
+  }
 }
 
 main().catch((err) => {
