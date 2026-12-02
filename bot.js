@@ -1,5 +1,6 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
-import { bin, install, Tunnel } from "cloudflared";
+import { bin, install } from "cloudflared";
 import { Bot, session } from "grammy";
 import { loadConfig } from "./config.js";
 import { Database } from "./database/index.js";
@@ -31,9 +32,9 @@ async function startAutoTunnel(port) {
     await install(bin);
   }
 
-  const tunnel = Tunnel.quick(`http://127.0.0.1:${port}`);
-  tunnel.on("error", (err) => {
-    console.warn("[WARN] Tunnel xatoligi:", err?.message || err);
+  const child = spawn(bin, ["tunnel", "--url", `http://127.0.0.1:${port}`], {
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
   });
 
   const url = await new Promise((resolve, reject) => {
@@ -55,23 +56,47 @@ async function startAutoTunnel(port) {
       }
     };
 
-    tunnel.once("url", (u) => {
-      publicUrl = u;
-      maybeDone();
-    });
+    const handleChunk = (chunk) => {
+      const text = chunk.toString();
+      const urlMatch = text.match(/https:\/\/([a-z0-9-]+)\.trycloudflare\.com/);
+      if (urlMatch && !publicUrl) {
+        publicUrl = urlMatch[0];
+        maybeDone();
+      }
+      if (/Registered tunnel connection/i.test(text)) {
+        isConnected = true;
+        maybeDone();
+      }
+    };
 
-    tunnel.once("connected", () => {
-      isConnected = true;
-      maybeDone();
-    });
-
-    tunnel.once("exit", (code) => {
+    child.stdout?.on("data", handleChunk);
+    child.stderr?.on("data", handleChunk);
+    child.on("error", (err) => {
       clearTimeout(timer);
-      reject(new Error(`Tunnel kutilmaganda yopildi (kod: ${code})`));
+      reject(err);
+    });
+    child.on("exit", (code) => {
+      if (!publicUrl || !isConnected) {
+        clearTimeout(timer);
+        reject(new Error(`Tunnel kutilmaganda yopildi (kod: ${code})`));
+      } else {
+        console.warn(`[WARN] Tunnel jarayoni yopildi (kod: ${code})`);
+      }
     });
   });
 
-  return { tunnel, url };
+  return {
+    tunnel: {
+      stop: () => {
+        try {
+          child.kill("SIGINT");
+        } catch {
+          // ignore
+        }
+      },
+    },
+    url,
+  };
 }
 
 async function main() {
