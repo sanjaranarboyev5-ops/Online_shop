@@ -1,0 +1,15 @@
+{
+  "name": "telegram-online-shop-bot",
+  "version": "1.0.0",
+  "description": "Telegram orqali ishlaydigan online do'kon boti (grammY + Node.js SQLite)",
+  "type": "module",
+  "main": "bot.js",
+  "scripts": {
+    "start": "node bot.js"
+  },
+  "dependencies": {
+    "cloudflared": "^0.9.0",
+    "dotenv": "^16.4.7",
+    "grammy": "^1.35.0"
+  }
+}

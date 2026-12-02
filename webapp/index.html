@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="uz">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <title>Online Do'kon</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- HOME / CATALOG VIEW -->
+      <main id="view-shop" class="view active">
+        <div class="top-controls">
+          <div class="search-wrap">
+            <span class="search-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"></circle>
+                <path d="m21 21-4.3-4.3"></path>
+              </svg>
+            </span>
+            <input
+              id="search-input"
+              type="search"
+              placeholder="Tovar yoki kategoriya qidirish..."
+              autocomplete="off"
+            />
+            <button
+              id="search-clear-btn"
+              class="search-clear hidden"
+              type="button"
+              aria-label="Tozalash"
+            >
+              ✕
+            </button>
+          </div>
+
+          <section class="categories-bar" aria-label="Kategoriyalar">
+            <div id="categories-list" class="categories-scroll"></div>
+          </section>
+        </div>
+
+        <section class="catalog-section">
+          <div id="products-grid" class="products-grid"></div>
+        </section>
+
+        <div id="admin-entry-wrap" class="admin-entry-wrap hidden">
+          <button id="open-admin-btn" class="secondary-btn full-width" type="button">
+            🛠 Admin boshqaruvi
+          </button>
+        </div>
+      </main>
+
+      <!-- CART VIEW -->
+      <main id="view-cart" class="view">
+        <div id="cart-empty-state" class="cart-empty hidden">
+          <div class="empty-cart-circle" aria-hidden="true">🛒</div>
+          <h2 class="empty-cart-title">Savatingiz bo'sh</h2>
+          <p class="empty-cart-sub">
+            Yoqqan tovarlarni savatga qo'shing — ular shu yerda paydo bo'ladi
+          </p>
+          <button id="start-shopping-btn" class="primary-pill-btn" type="button">
+            Xarid qilishni boshlash
+          </button>
+        </div>
+
+        <div id="cart-filled-state" class="hidden">
+          <div class="section-head">
+            <h2 class="section-title">Savat</h2>
+            <button id="clear-cart-btn" class="text-danger-btn" type="button">
+              Tozalash
+            </button>
+          </div>
+
+          <div id="cart-items-list" class="stack-list"></div>
+
+          <div class="checkout-card">
+            <div class="summary-row">
+              <span>Umumiy summa:</span>
+              <strong id="cart-total-price" class="total-price">0 so'm</strong>
+            </div>
+            <p class="payment-note">💵 To'lov turi: Yetkazib berilganda naqd pul</p>
+
+            <form id="checkout-form" class="checkout-form">
+              <label class="field">
+                <span>Ism va familiya</span>
+                <input
+                  id="order-name"
+                  type="text"
+                  placeholder="Masalan: Ali Valiyev"
+                  required
+                  minlength="2"
+                />
+              </label>
+
+              <label class="field">
+                <span>Telefon raqam</span>
+                <div class="phone-row">
+                  <input
+                    id="order-phone"
+                    type="tel"
+                    placeholder="+998 90 123 45 67"
+                    required
+                  />
+                  <button
+                    id="tg-contact-btn"
+                    class="secondary-btn hidden"
+                    type="button"
+                  >
+                    📱 Raqamni olish
+                  </button>
+                </div>
+              </label>
+
+              <label class="field">
+                <span>Yetkazib berish manzili</span>
+                <textarea
+                  id="order-address"
+                  rows="2"
+                  placeholder="Toshkent sh., Chilonzor tumani, 5-kvartal, 12-uy"
+                  required
+                  minlength="4"
+                ></textarea>
+              </label>
+
+              <button class="primary-btn full-width" type="submit">
+                ✅ Buyurtma berish
+              </button>
+            </form>
+          </div>
+        </div>
+
+        <section id="my-orders-section" class="orders-drawer hidden">
+          <div class="section-head">
+            <h3 class="section-subtitle">📦 Mening buyurtmalarim</h3>
+            <button id="refresh-orders-btn" class="secondary-btn small" type="button">
+              🔄
+            </button>
+          </div>
+          <div id="orders-list" class="stack-list"></div>
+        </section>
+      </main>
+
+      <!-- ADMIN VIEW (only visible when opened by ADMIN_ID) -->
+      <main id="view-admin" class="view">
+        <div class="section-head">
+          <h2 class="section-title">🛠 Admin boshqaruvi</h2>
+          <button id="close-admin-btn" class="secondary-btn small" type="button">
+            ⬅️ Do'kon
+          </button>
+        </div>
+
+        <div class="admin-card">
+          <h3>📂 Yangi kategoriya</h3>
+          <form id="admin-add-cat-form" class="inline-form">
+            <input id="admin-cat-name" type="text" placeholder="Kategoriya nomi" required />
+            <button class="primary-btn" type="submit">Qo'shish</button>
+          </form>
+          <div id="admin-cat-chips" class="chips-wrap"></div>
+        </div>
+
+        <div class="admin-card">
+          <h3>📦 Yangi mahsulot</h3>
+          <form id="admin-add-prod-form" class="checkout-form">
+            <select id="admin-prod-cat" required></select>
+            <input id="admin-prod-name" type="text" placeholder="Mahsulot nomi" required />
+            <input id="admin-prod-price" type="number" min="1" placeholder="Narxi (so'mda)" required />
+            <textarea id="admin-prod-desc" rows="2" placeholder="Tavsifi" required></textarea>
+            <input id="admin-prod-photo" type="url" placeholder="Rasm URL (ixtiyoriy)" />
+            <button class="primary-btn" type="submit">➕ Mahsulot qo'shish</button>
+          </form>
+        </div>
+
+        <div class="admin-card">
+          <h3>🧾 Buyurtmalar</h3>
+          <div id="admin-orders-list" class="stack-list"></div>
+        </div>
+      </main>
+
+      <!-- 2-TAB BOTTOM NAVIGATION -->
+      <nav class="bottom-nav" aria-label="Asosiy navigatsiya">
+        <button class="nav-btn active" data-tab="shop" type="button">
+          <span class="nav-icon" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 10.5 12 3l9 7.5"></path>
+              <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"></path>
+            </svg>
+          </span>
+          <span>Bosh sahifa</span>
+        </button>
+
+        <button class="nav-btn" data-tab="cart" type="button">
+          <span class="nav-icon cart-icon-wrap" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="9" cy="20" r="1.5"></circle>
+              <circle cx="18" cy="20" r="1.5"></circle>
+              <path d="M2.5 3.5h2.7l2.2 11.2a1.5 1.5 0 0 0 1.5 1.2h9.3a1.5 1.5 0 0 0 1.4-1.1L21 8H6.2"></path>
+            </svg>
+            <b id="nav-cart-badge" class="nav-badge hidden">0</b>
+          </span>
+          <span>Savat</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- PRODUCT DETAIL MODAL -->
+    <div id="product-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal-sheet">
+        <button id="modal-close-btn" class="modal-close" type="button" aria-label="Yopish">
+          ✕
+        </button>
+        <img id="modal-img" class="modal-img" src="" alt="" />
+        <div class="modal-body">
+          <span id="modal-category" class="pill-tag"></span>
+          <h3 id="modal-title" class="modal-title"></h3>
+          <p id="modal-price" class="modal-price"></p>
+          <p id="modal-desc" class="modal-desc"></p>
+
+          <div class="modal-actions">
+            <div class="qty-stepper">
+              <button id="modal-qty-dec" type="button">➖</button>
+              <span id="modal-qty-val">1</span>
+              <button id="modal-qty-inc" type="button">➕</button>
+            </div>
+            <button id="modal-add-btn" class="primary-btn grow" type="button">
+              Savatga qo'shish
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden"></div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
