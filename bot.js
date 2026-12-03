@@ -26,7 +26,7 @@ process.on("uncaughtException", (err) => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function waitForTunnelReady(url, timeoutMs = 30000) {
+async function waitForTunnelReady(url, timeoutMs = 45000) {
   // Routerning DNS keshi NXDOMAIN saqlab qolmasligi uchun avval qisqa kutamiz
   await sleep(8000);
   const deadline = Date.now() + timeoutMs;
@@ -39,12 +39,38 @@ async function waitForTunnelReady(url, timeoutMs = 30000) {
     } catch {
       // DNS yoki tunnel ulanishi hali tarqalmoqda
     }
-    await sleep(2000);
+    await sleep(2500);
   }
   return false;
 }
 
-async function startAutoTunnel(port) {
+async function syncMenuButton(bot, db, config) {
+  if (!config.webappUrl || !config.webappUrl.startsWith("https://")) {
+    return;
+  }
+  const menuButton = {
+    type: "web_app",
+    text: "Do'kon",
+    web_app: { url: config.webappUrl },
+  };
+  try {
+    await bot.api.setChatMenuButton({ menu_button: menuButton });
+    const userIds = new Set([
+      ...db.getAllRealTelegramIds(),
+      ...config.adminIds,
+    ]);
+    for (const chatId of userIds) {
+      await bot.api
+        .setChatMenuButton({ chat_id: chatId, menu_button: menuButton })
+        .catch(() => {});
+    }
+    logInfo(`Telegram "Do'kon" menyu tugmasi ulandi: ${config.webappUrl}`);
+  } catch (err) {
+    console.warn("[WARN] Menu tugmasini sozlashda xato:", err?.message || err);
+  }
+}
+
+async function startAutoTunnel(port, onUnexpectedExit) {
   if (!fs.existsSync(bin)) {
     logInfo("Cloudflare tunnel dasturi yuklanmoqda...");
     await install(bin);
@@ -55,14 +81,23 @@ async function startAutoTunnel(port) {
     windowsHide: true,
   });
 
+  let manuallyStopped = false;
+  let readyResolved = false;
+
   const url = await new Promise((resolve, reject) => {
     let publicUrl = null;
     let isConnected = false;
 
     const timer = setTimeout(() => {
       if (publicUrl) {
+        readyResolved = true;
         resolve(publicUrl);
       } else {
+        try {
+          child.kill("SIGINT");
+        } catch {
+          // ignore
+        }
         reject(new Error("Tunnel URL olish vaqti tugadi."));
       }
     }, 25000);
@@ -70,6 +105,7 @@ async function startAutoTunnel(port) {
     const maybeDone = () => {
       if (publicUrl && isConnected) {
         clearTimeout(timer);
+        readyResolved = true;
         resolve(publicUrl);
       }
     };
@@ -91,14 +127,19 @@ async function startAutoTunnel(port) {
     child.stderr?.on("data", handleChunk);
     child.on("error", (err) => {
       clearTimeout(timer);
-      reject(err);
+      if (!readyResolved) {
+        reject(err);
+      } else if (!manuallyStopped) {
+        onUnexpectedExit?.();
+      }
     });
     child.on("exit", (code) => {
-      if (!publicUrl || !isConnected) {
+      if (!readyResolved) {
         clearTimeout(timer);
         reject(new Error(`Tunnel kutilmaganda yopildi (kod: ${code})`));
-      } else {
-        console.warn(`[WARN] Tunnel jarayoni yopildi (kod: ${code})`);
+      } else if (!manuallyStopped) {
+        console.warn(`[WARN] Tunnel jarayoni yopildi (kod: ${code}). Qayta ulanilmoqda...`);
+        onUnexpectedExit?.();
       }
     });
   });
@@ -106,6 +147,7 @@ async function startAutoTunnel(port) {
   return {
     tunnel: {
       stop: () => {
+        manuallyStopped = true;
         try {
           child.kill("SIGINT");
         } catch {
@@ -131,56 +173,85 @@ async function main() {
   bot.use(session({ initial: createInitialSession }));
 
   const webServer = await startWebServer({ bot, db, config });
-
-  let activeTunnel = null;
-  if (!config.webappUrl || !config.webappUrl.startsWith("https://")) {
-    try {
-      const { tunnel, url } = await startAutoTunnel(config.port);
-      activeTunnel = tunnel;
-      config.webappUrl = url;
-      logInfo(`Avtomatik HTTPS tunnel ochildi: ${url}`);
-      const ready = await waitForTunnelReady(url);
-      if (!ready) {
-        console.warn("[WARN] Tunnel DNS hali tayyor bo'lmadi, lekin ulanish davom etmoqda.");
-      }
-    } catch (err) {
-      console.warn(
-        "[WARN] Avtomatik HTTPS tunnel ochib bo'lmadi:",
-        err?.message || err
-      );
-      logInfo(`Saytni brauzerda ko'rish: http://localhost:${config.port}`);
-    }
-  }
-
   registerAllHandlers(bot, db, config);
 
-  if (config.webappUrl && config.webappUrl.startsWith("https://")) {
-    const menuButton = {
-      type: "web_app",
-      text: "Do'kon",
-      web_app: { url: config.webappUrl },
-    };
+  const hasFixedExternalUrl = Boolean(
+    config.webappUrl && config.webappUrl.startsWith("https://")
+  );
+  let activeTunnel = null;
+  let isShuttingDown = false;
+  let reconnectingTunnel = false;
+
+  async function ensureTunnelLoop() {
+    if (hasFixedExternalUrl || isShuttingDown || reconnectingTunnel) {
+      return;
+    }
+    reconnectingTunnel = true;
     try {
-      await bot.api.setChatMenuButton({ menu_button: menuButton });
-      const userIds = new Set([
-        ...db.getAllRealTelegramIds(),
-        ...config.adminIds,
-      ]);
-      for (const chatId of userIds) {
-        await bot.api
-          .setChatMenuButton({ chat_id: chatId, menu_button: menuButton })
-          .catch(() => {});
+      while (!isShuttingDown) {
+        if (activeTunnel) {
+          activeTunnel.stop();
+          activeTunnel = null;
+        }
+        try {
+          const { tunnel, url } = await startAutoTunnel(config.port, () => {
+            if (!isShuttingDown) {
+              setTimeout(() => {
+                ensureTunnelLoop();
+              }, 2000);
+            }
+          });
+          activeTunnel = tunnel;
+          logInfo(`Avtomatik HTTPS tunnel ochildi: ${url}`);
+          const ready = await waitForTunnelReady(url);
+          if (ready) {
+            config.webappUrl = url;
+            await syncMenuButton(bot, db, config);
+            break;
+          }
+          console.warn(
+            `[WARN] Tunnel DNS ishlamadi (${url}). Yangi tunnel ochilmoqda...`
+          );
+          tunnel.stop();
+          activeTunnel = null;
+        } catch (err) {
+          console.warn(
+            "[WARN] Avtomatik HTTPS tunnel ochib bo'lmadi:",
+            err?.message || err
+          );
+        }
+        await sleep(5000);
       }
-      logInfo(`Telegram "Do'kon" menyu tugmasi ulandi: ${config.webappUrl}`);
-    } catch (err) {
-      console.warn("[WARN] Menu tugmasini sozlashda xato:", err?.message || err);
+    } finally {
+      reconnectingTunnel = false;
     }
   }
 
-  let isShuttingDown = false;
+  if (hasFixedExternalUrl) {
+    await syncMenuButton(bot, db, config);
+  } else {
+    await ensureTunnelLoop();
+  }
+
+  // Tunnel uzilib qolmaganligini har 90 soniyada tekshirish
+  const tunnelWatchdog = !hasFixedExternalUrl
+    ? setInterval(async () => {
+        if (isShuttingDown || reconnectingTunnel || !config.webappUrl) return;
+        try {
+          const resp = await fetch(`${config.webappUrl}/health`);
+          if (resp.ok) return;
+        } catch {
+          // tunnel uzilgan
+        }
+        console.warn("[WARN] Tunnel /health javob bermadi, qayta ulanilmoqda...");
+        ensureTunnelLoop();
+      }, 90000)
+    : null;
+
   const shutdown = async (signal) => {
     if (isShuttingDown) return;
     isShuttingDown = true;
+    if (tunnelWatchdog) clearInterval(tunnelWatchdog);
     logInfo(`${signal} qabul qilindi. Bot to'xtatilmoqda...`);
     await bot.stop();
     if (activeTunnel) {
@@ -212,7 +283,10 @@ async function main() {
           err
         );
       } else {
-        logError("Polling xatoligi yuz berdi. 5 soniyadan so'ng qayta uriniladi:", err);
+        logError(
+          "Polling xatoligi yuz berdi. 5 soniyadan so'ng qayta uriniladi:",
+          err
+        );
       }
       await sleep(5000);
     }
