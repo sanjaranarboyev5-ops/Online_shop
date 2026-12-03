@@ -26,9 +26,10 @@ process.on("uncaughtException", (err) => {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function waitForTunnelReady(url, timeoutMs = 45000) {
-  // Routerning DNS keshi NXDOMAIN saqlab qolmasligi uchun avval qisqa kutamiz
-  await sleep(8000);
+async function waitForTunnelReady(url, initialDelayMs = 2000, timeoutMs = 25000) {
+  if (initialDelayMs > 0) {
+    await sleep(initialDelayMs);
+  }
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -39,7 +40,7 @@ async function waitForTunnelReady(url, timeoutMs = 45000) {
     } catch {
       // DNS yoki tunnel ulanishi hali tarqalmoqda
     }
-    await sleep(2500);
+    await sleep(2000);
   }
   return false;
 }
@@ -70,7 +71,91 @@ async function syncMenuButton(bot, db, config) {
   }
 }
 
-async function startAutoTunnel(port, onUnexpectedExit) {
+async function startServeoTunnel(port, onUnexpectedExit) {
+  const child = spawn(
+    "ssh",
+    [
+      "-o",
+      "StrictHostKeyChecking=no",
+      "-o",
+      "ServerAliveInterval=30",
+      "-o",
+      "ServerAliveCountMax=3",
+      "-o",
+      "ExitOnForwardFailure=yes",
+      "-R",
+      `80:127.0.0.1:${port}`,
+      "serveo.net",
+    ],
+    {
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    }
+  );
+
+  let manuallyStopped = false;
+  let readyResolved = false;
+
+  const url = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        // ignore
+      }
+      reject(new Error("Serveo tunnel javob bermadi."));
+    }, 15000);
+
+    const handleChunk = (chunk) => {
+      const text = chunk.toString();
+      const match = text.match(
+        /https:\/\/[a-z0-9.-]+\.(serveo\.net|serveousercontent\.com)/i
+      );
+      if (match && !readyResolved) {
+        readyResolved = true;
+        clearTimeout(timer);
+        resolve(match[0]);
+      }
+    };
+
+    child.stdout?.on("data", handleChunk);
+    child.stderr?.on("data", handleChunk);
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      if (!readyResolved) {
+        reject(err);
+      } else if (!manuallyStopped) {
+        onUnexpectedExit?.();
+      }
+    });
+    child.on("exit", (code) => {
+      if (!readyResolved) {
+        clearTimeout(timer);
+        reject(new Error(`Serveo tunnel yopildi (kod: ${code})`));
+      } else if (!manuallyStopped) {
+        console.warn(`[WARN] Serveo tunnel yopildi (kod: ${code}). Qayta ulanilmoqda...`);
+        onUnexpectedExit?.();
+      }
+    });
+  });
+
+  return {
+    tunnel: {
+      stop: () => {
+        manuallyStopped = true;
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+      },
+    },
+    url,
+    initialDelayMs: 1000,
+  };
+}
+
+async function startCloudflareTunnel(port, onUnexpectedExit) {
   if (!fs.existsSync(bin)) {
     logInfo("Cloudflare tunnel dasturi yuklanmoqda...");
     await install(bin);
@@ -98,9 +183,9 @@ async function startAutoTunnel(port, onUnexpectedExit) {
         } catch {
           // ignore
         }
-        reject(new Error("Tunnel URL olish vaqti tugadi."));
+        reject(new Error("Cloudflare tunnel URL olish vaqti tugadi."));
       }
-    }, 25000);
+    }, 20000);
 
     const maybeDone = () => {
       if (publicUrl && isConnected) {
@@ -136,9 +221,9 @@ async function startAutoTunnel(port, onUnexpectedExit) {
     child.on("exit", (code) => {
       if (!readyResolved) {
         clearTimeout(timer);
-        reject(new Error(`Tunnel kutilmaganda yopildi (kod: ${code})`));
+        reject(new Error(`Cloudflare tunnel yopildi (kod: ${code})`));
       } else if (!manuallyStopped) {
-        console.warn(`[WARN] Tunnel jarayoni yopildi (kod: ${code}). Qayta ulanilmoqda...`);
+        console.warn(`[WARN] Cloudflare tunnel yopildi (kod: ${code}). Qayta ulanilmoqda...`);
         onUnexpectedExit?.();
       }
     });
@@ -156,6 +241,7 @@ async function startAutoTunnel(port, onUnexpectedExit) {
       },
     },
     url,
+    initialDelayMs: 8000,
   };
 }
 
@@ -188,37 +274,48 @@ async function main() {
     }
     reconnectingTunnel = true;
     try {
+      const providers = [
+        { name: "Serveo", start: startServeoTunnel },
+        { name: "Cloudflare", start: startCloudflareTunnel },
+      ];
+
       while (!isShuttingDown) {
-        if (activeTunnel) {
-          activeTunnel.stop();
-          activeTunnel = null;
-        }
-        try {
-          const { tunnel, url } = await startAutoTunnel(config.port, () => {
-            if (!isShuttingDown) {
-              setTimeout(() => {
-                ensureTunnelLoop();
-              }, 2000);
-            }
-          });
-          activeTunnel = tunnel;
-          logInfo(`Avtomatik HTTPS tunnel ochildi: ${url}`);
-          const ready = await waitForTunnelReady(url);
-          if (ready) {
-            config.webappUrl = url;
-            await syncMenuButton(bot, db, config);
-            break;
+        for (const provider of providers) {
+          if (isShuttingDown) break;
+          if (activeTunnel) {
+            activeTunnel.stop();
+            activeTunnel = null;
           }
-          console.warn(
-            `[WARN] Tunnel DNS ishlamadi (${url}). Yangi tunnel ochilmoqda...`
-          );
-          tunnel.stop();
-          activeTunnel = null;
-        } catch (err) {
-          console.warn(
-            "[WARN] Avtomatik HTTPS tunnel ochib bo'lmadi:",
-            err?.message || err
-          );
+          try {
+            const { tunnel, url, initialDelayMs } = await provider.start(
+              config.port,
+              () => {
+                if (!isShuttingDown) {
+                  setTimeout(() => {
+                    ensureTunnelLoop();
+                  }, 2000);
+                }
+              }
+            );
+            activeTunnel = tunnel;
+            logInfo(`Avtomatik HTTPS tunnel ochildi (${provider.name}): ${url}`);
+            const ready = await waitForTunnelReady(url, initialDelayMs);
+            if (ready) {
+              config.webappUrl = url;
+              await syncMenuButton(bot, db, config);
+              return;
+            }
+            console.warn(
+              `[WARN] ${provider.name} tunnel DNS ishlamadi (${url}). Keyingi usul sinab ko'rilmoqda...`
+            );
+            tunnel.stop();
+            activeTunnel = null;
+          } catch (err) {
+            console.warn(
+              `[WARN] ${provider.name} tunnel ochib bo'lmadi:`,
+              err?.message || err
+            );
+          }
         }
         await sleep(5000);
       }
@@ -230,7 +327,8 @@ async function main() {
   if (hasFixedExternalUrl) {
     await syncMenuButton(bot, db, config);
   } else {
-    await ensureTunnelLoop();
+    // Bot polling darhol ishga tushishi uchun tunnelni kutish bilan parallel boshlaymiz
+    await Promise.race([ensureTunnelLoop(), sleep(8000)]);
   }
 
   // Tunnel uzilib qolmaganligini har 90 soniyada tekshirish
